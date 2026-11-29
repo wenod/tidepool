@@ -119,5 +119,63 @@ class CliTest(unittest.TestCase):
             self.assertEqual(out.read_text().count("<li>"), len(tidepool_windows(sf, 0.5)))
 
 
+class DailyCurveTest(unittest.TestCase):
+    FIGURE = re.compile(r'<figure class="day"><figcaption>(.*?)</figcaption>(<svg.*?</svg>)</figure>', re.S)
+
+    def each_day(self):
+        for name in ("hilo-9414290.json", "hilo-8518750.json", "hilo-9447130.json"):
+            tides = load(FIXTURES / name)
+            page = dashboard(name, tides, datetime(2026, 12, 1))
+            days = sorted({t.when.date() for t in tides})
+            figures = self.FIGURE.findall(page)
+            yield name, tides, page, days, figures
+
+    def test_one_svg_per_day_in_date_order(self):
+        for name, tides, page, days, figures in self.each_day():
+            with self.subTest(fixture=name):
+                self.assertEqual(len(days), 31)
+                self.assertEqual(page.count("<svg"), len(days))
+                self.assertEqual([caption for caption, _ in figures], [f"{d:%a %d %b}" for d in days])
+
+    def test_curve_stays_within_each_days_heights(self):
+        from tidepool import render
+
+        for name, tides, page, days, figures in self.each_day():
+            for day, (_, svg) in zip(days, figures):
+                with self.subTest(fixture=name, day=day):
+                    heights = [t.height_ft for t in on_day(tides, day)]
+                    lo, hi = min(heights), max(heights)
+                    points = re.search(r'<polyline class="curve"[^>]*points="([^"]*)"', svg).group(1).split()
+                    self.assertGreater(len(points), 1)
+                    for point in points:
+                        x, y = map(float, point.split(","))
+                        self.assertGreaterEqual(x, 0)
+                        self.assertLessEqual(x, render.WIDTH)
+                        feet = render._feet(y, lo, hi)
+                        self.assertGreaterEqual(feet, lo - 0.02)
+                        self.assertLessEqual(feet, hi + 0.02)
+                        self.assertAlmostEqual(render._y(feet, lo, hi), y, places=6)
+
+    def test_low_tides_are_marked_and_labelled(self):
+        for name, tides, page, days, figures in self.each_day():
+            for day, (_, svg) in zip(days, figures):
+                with self.subTest(fixture=name, day=day):
+                    lows = [t for t in on_day(tides, day) if t.is_low]
+                    self.assertEqual(svg.count('<circle class="low-mark"'), len(lows))
+                    self.assertEqual(svg.count("<circle"), len(lows))
+                    labels = re.findall(r'<text class="low-label"[^>]*>(.*?)</text>', svg)
+                    self.assertEqual(labels, [f"{t.height_ft:.1f} ft" for t in lows])
+
+    def test_accent_colour_and_no_script(self):
+        for name, tides, page, days, figures in self.each_day():
+            with self.subTest(fixture=name):
+                self.assertNotIn("<script", page)
+                self.assertIn("--accent: #1d5fa8", page)
+                for _, svg in figures:
+                    curve = re.search(r'<polyline class="curve"[^>]*>', svg).group(0)
+                    self.assertIn('stroke="var(--accent)"', curve)
+                    self.assertIn('stroke-width="2"', curve)
+
+
 if __name__ == "__main__":
     unittest.main()
