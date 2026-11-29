@@ -156,6 +156,38 @@ class DailyCurveTest(unittest.TestCase):
                         self.assertLessEqual(feet, hi + 0.02)
                         self.assertAlmostEqual(render._y(feet, lo, hi), y, places=6)
 
+    def test_curve_is_drawn_at_each_tides_time_and_height(self):
+        # Checked against the picture's geometry directly, not render's own _x/_y/_feet, so a
+        # mis-scaled or upside-down mapping fails here: x is minutes since midnight at 360 px a day,
+        # higher tides sit higher in the 90 px box (smaller y), the day's high in the top half and its low in the bottom.
+        for name, tides, page, days, figures in self.each_day():
+            for day, (_, svg) in zip(days, figures):
+                with self.subTest(fixture=name, day=day):
+                    todays = on_day(tides, day)
+                    points = [
+                        tuple(map(float, p.split(",")))
+                        for p in re.search(r'<polyline class="curve"[^>]*points="([^"]*)"', svg).group(1).split()
+                    ]
+                    for x, y in points:
+                        self.assertTrue(0 <= x <= 360 and 0 <= y <= 90, (x, y))
+                    ys = []
+                    for t in todays:
+                        x = (t.when.hour * 60 + t.when.minute) * 360 / 1440
+                        at = [py for px, py in points if abs(px - x) <= 0.051]
+                        self.assertTrue(at, f"no curve point at {t.when:%H:%M} (x={x:.1f})")
+                        ys.append((t.height_ft, at[0]))
+                    ys.sort()
+                    for (h0, y0), (h1, y1) in zip(ys, ys[1:]):
+                        self.assertLessEqual(y1, y0, f"{h1} ft drawn below {h0} ft")
+                    if ys[-1][0] > ys[0][0]:
+                        self.assertLess(ys[-1][1], 45)
+                        self.assertGreater(ys[0][1], 45)
+                    marks = re.findall(r'<circle class="low-mark" cx="([^"]*)" cy="([^"]*)"', svg)
+                    lows = [t for t in todays if t.is_low]
+                    for t, (cx, cy) in zip(lows, marks):
+                        self.assertAlmostEqual(float(cx), (t.when.hour * 60 + t.when.minute) / 4, delta=0.051)
+                        self.assertEqual(float(cy), dict(ys)[t.height_ft])
+
     def test_low_tides_are_marked_and_labelled(self):
         for name, tides, page, days, figures in self.each_day():
             for day, (_, svg) in zip(days, figures):
