@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import math
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from pathlib import Path
@@ -43,6 +44,23 @@ def next_tide(tides: list[Tide], after: datetime, kind: str | None = None) -> Ti
 
 def on_day(tides: list[Tide], day: date) -> list[Tide]:
     return [t for t in tides if t.when.date() == day]
+
+
+def tide_curve(day_tides: list[Tide], step: timedelta = timedelta(minutes=10)) -> list[tuple[datetime, float]]:
+    """(time, height in feet) every `step`, cosine-interpolated between neighbouring tides, through each tide."""
+    if len(day_tides) < 2:
+        return [(t.when, t.height_ft) for t in day_tides]
+    points: list[tuple[datetime, float]] = []
+    for t0, t1 in zip(day_tides, day_tides[1:]):
+        span = t1.when - t0.when
+        when = t0.when
+        while when < t1.when:
+            f = (when - t0.when) / span
+            points.append((when, t0.height_ft + (t1.height_ft - t0.height_ft) * (1 - math.cos(math.pi * f)) / 2))
+            when += step
+    last = day_tides[-1]
+    points.append((last.when, last.height_ft))
+    return points
 
 
 def daily_range(tides: list[Tide], day: date) -> float | None:

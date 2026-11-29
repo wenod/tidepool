@@ -8,7 +8,7 @@ from pathlib import Path
 
 from tidepool.cli import main
 from tidepool.render import dashboard
-from tidepool.tides import daily_range, load, next_tide, parse_predictions, tidepool_windows
+from tidepool.tides import daily_range, load, next_tide, on_day, parse_predictions, tide_curve, tidepool_windows
 
 FIXTURES = Path(__file__).parent / "fixtures"
 
@@ -64,6 +64,33 @@ class TidesTest(unittest.TestCase):
         for t, r in zip(self.sf, ranges):
             if r:
                 self.assertEqual(r, str(daily_range(self.sf, t.when.date())))
+
+
+class TideCurveTest(unittest.TestCase):
+    def test_curve_stays_within_the_day_and_hits_each_end(self):
+        for name in ("hilo-9414290.json", "hilo-8518750.json", "hilo-9447130.json"):
+            tides = load(FIXTURES / name)
+            for day in sorted({t.when.date() for t in tides}):
+                todays = on_day(tides, day)
+                with self.subTest(fixture=name, day=day):
+                    points = tide_curve(todays)
+                    heights = [t.height_ft for t in todays]
+                    lo, hi = min(heights), max(heights)
+                    for when, height in points:
+                        self.assertGreaterEqual(height, lo - 1e-9)
+                        self.assertLessEqual(height, hi + 1e-9)
+                        self.assertEqual(when.date(), day)
+                    self.assertEqual(points[0], (todays[0].when, todays[0].height_ft))
+                    self.assertEqual(points[-1], (todays[-1].when, todays[-1].height_ft))
+                    for (a, _), (b, _) in zip(points, points[1:]):
+                        self.assertLess(a, b)
+
+    def test_one_tide_is_just_its_point(self):
+        tide = load(FIXTURES / "hilo-9414290.json")[0]
+        self.assertEqual(tide_curve([tide]), [(tide.when, tide.height_ft)])
+
+    def test_no_tides_is_empty(self):
+        self.assertEqual(tide_curve([]), [])
 
 
 class CliTest(unittest.TestCase):
